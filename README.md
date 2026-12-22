@@ -49,7 +49,7 @@ node tests/frontend-navigation.test.js      # 前端逻辑回归（node:test + v
 
 - 唯一必需的凭据是官网的 **Session Cookie**（请求头整串）。API Key 仅作历史兼容保留，不参与任何请求。
 - 桌面端把 Cookie/API Key 绑定本机加密保存：Windows 用 DPAPI（`dpapi:v1:<hex>`，绑定当前用户与当前机器，数据目录搬到别的设备后无法解密、需重新登录）；Linux 用本机密钥文件 + AES-256-GCM（`aes:v1:<hex>`，密钥文件 `secret.key` 与数据库同目录、权限 0600）。两端密文格式互不通用；手机端用 HUKS AES-256-GCM（`huks:v1:<base64(iv|密文|tag)>`）。**项目不做跨设备凭据同步。**
-- 数据来自两个官网接口：`/api/user/self`（额度、用户 ID、累计请求数）与 `POST /v1/console/logs/token-usage/by-model`（当日/区间的 Token 与 quota 聚合）。后者不传 `user_id`，身份由会话决定；需先取 CSRF 并带 `Origin`/`Referer` 来源头，旧路径 `/v1/logs/...` 已下线。
+- 数据来自两个官网接口：`/api/user/self`（额度、用户 ID、累计请求数）与 `POST /v1/console/logs/token-usage/by-model`（当日/区间的 Token 与 quota 聚合）。后者不传 `user_id`，身份由会话决定；需先取 CSRF，并带浏览器 fetch 元信息头 `Sec-Fetch-Site/Mode/Dest`（缺则 403）；旧路径 `/v1/logs/...` 已下线。
 - 桌面端官网数据请求使用独立的直连 HTTP 客户端，不受系统代理设置影响；MeoW 投递使用另一客户端，保留系统网络配置。
 - 费用换算 `QUOTA_PER_YUAN = 500_000`，即 `费用(元) = quota / 500000`。
 - Cookie **不设本地过期时间**，失效一律由服务端判定（返回认证错误）。配置页展示的有效期是官网真实下发值，**只做展示**，不参与任何倒计时或拦截；官网未下发时明示"失效由服务端判定"。

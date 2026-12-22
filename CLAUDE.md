@@ -85,7 +85,7 @@ Linux 首次构建前先装系统依赖（Debian 系）：`sudo apt install -y l
 `src-tauri/src/api.rs` 负责 HTTP 聚合：
 
 - `/api/user/self` 提供账户额度、用户 ID 和累计请求数。
-- `/v1/console/logs/token-usage/by-model` 按本地时区当天的 Unix 时间范围及 `status=success` 返回官网同口径的 Token/费用汇总；请求体只含 `start_time`/`end_time`/`status`（**不含 `user_id`**，身份由会话决定），且必须先 `GET /api/token/console-session` 取 `csrf_token` 并以 `X-Console-CSRF` 头携带，同时带 `Origin`/`Referer` 来源头（缺来源头官网回 403「请求来源无效」）。旧路径 `/v1/logs/...` 已下线回 410，见 [官网用量接口迁移到 /v1/console/（旧路径 410）](docs/wiki/queries/console-api-migration.md)。
+- `/v1/console/logs/token-usage/by-model` 按本地时区当天的 Unix 时间范围及 `status=success` 返回官网同口径的 Token/费用汇总；请求体只含 `start_time`/`end_time`/`status`（**不含 `user_id`**，身份由会话决定），且必须先 `GET /api/token/console-session` 取 `csrf_token` 并以 `X-Console-CSRF` 头携带。来源校验的决定性条件是浏览器 fetch 元信息头 `Sec-Fetch-Site: same-origin` / `Sec-Fetch-Mode: same-origin` / `Sec-Fetch-Dest: empty`（缺则 403「请求来源无效」，即使 Origin/Referer/X-Company-Domain/new-api-user 全齐）；这些头由 `with_console_headers()` 统一添加。旧路径 `/v1/logs/...` 已下线回 410，见 [官网用量接口迁移到 /v1/console/（旧路径 410）](docs/wiki/queries/console-api-migration.md)。
 - by-model 响应除 `summary` 外还含 `models`（模型名、`request_count`、Token 明细、`quota`）与 `daily`（日 × 模型明细，`date` 为本地时区 0 点 Unix 时间戳，无使用量的日期无记录）；`fetch_usage_stats` 按日聚合补零、派生区间汇总，`quota` 全 0 时模型占比自动切换 `total_tokens` 口径（`percent_basis`）。
 - Token 使用 `summary.total_tokens/input_tokens/output_tokens`；费用使用 `summary.quota / QUOTA_PER_YUAN`，其中 `QUOTA_PER_YUAN = 500_000`。
 - 日志汇总失败时仍返回账户额度，不能把额度和日志查询改成全有或全无。
