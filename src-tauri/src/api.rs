@@ -16,6 +16,11 @@ const USAGE_PATH: &str = "/v1/console/logs/token-usage/by-model";
 const CONSOLE_ORIGIN: &str = "https://ai.amaxsmp.com";
 const CSRF_PATH: &str = "/api/token/console-session";
 const CSRF_HEADER: &str = "X-Console-CSRF";
+/// 官网 console 接口要求带当前用户 id，缺失时一律 403「请求来源无效」
+const USER_HEADER: &str = "new-api-user";
+const COMPANY_DOMAIN: &str = "ai.amaxsmp.com";
+/// 官网前端给所有请求加的基座头，值是 window.location.hostname（不带协议），缺失时回 403
+const COMPANY_DOMAIN_HEADER: &str = "X-Company-Domain";
 pub const QUOTA_PER_YUAN: f64 = 500_000.0;
 
 #[derive(Deserialize)]
@@ -353,18 +358,50 @@ async fn fetch_user_info(client: &reqwest::Client, cookie: &str) -> Result<UserI
     Ok(envelope.data)
 }
 
-/// 取 console 接口的一次性 CSRF 令牌；不落库，握手成本一次 RTT
-async fn console_csrf_token(client: &reqwest::Client, cookie: &str) -> Result<String, AppError> {
-    let response = client
-        .get(format!("{BASE_URL}{CSRF_PATH}"))
+/// console 接口的来源校验看的是浏览器 fetch 元信息头（Sec-Fetch-*），不是 Origin/Referer：
+/// 实测带这三个头返回 200，缺了就算 Origin/Referer/用户/公司域全齐全也回 403「请求来源无效」。
+fn with_console_headers(
+    builder: reqwest::RequestBuilder,
+    cookie: &str,
+    user_id: i64,
+) -> reqwest::RequestBuilder {
+    builder
         .header("Cookie", cookie)
+        .header("Sec-Fetch-Site", "same-origin")
+        .header("Sec-Fetch-Mode", "same-origin")
+        .header("Sec-Fetch-Dest", "empty")
         .header(ORIGIN, CONSOLE_ORIGIN)
-        .send()
-        .await
-        .map_err(network_error)?;
+        .header(REFERER, format!("{CONSOLE_ORIGIN}/console"))
+        .header(COMPANY_DOMAIN_HEADER, COMPANY_DOMAIN)
+        .header(USER_HEADER, user_id.to_string())
+}
+
+/// 取 console 接口的一次性 CSRF 令牌；不落库，握手成本一次 RTT
+async fn console_csrf_token(
+    client: &reqwest::Client,
+    cookie: &str,
+    user_id: i64,
+) -> Result<String, AppError> {
+    let response = with_console_headers(
+        client.get(format!("{BASE_URL}{CSRF_PATH}")),
+        cookie,
+        user_id,
+    )
+    .send()
+    .await
+    .map_err(network_error)?;
 
     let status = response.status();
     if !status.is_success() {
+        let detail = response
+            .text()
+            .await
+            .unwrap_or_else(|error| format!("无法读取错误响应: {error}"));
+        let preview: String = detail.chars().take(512).collect();
+        log::error!(
+            "CSRF 握手异常: status={status}, origin={CONSOLE_ORIGIN}, company_domain={COMPANY_DOMAIN}, user_id={user_id}, cookie_len={len}, body={preview:?}",
+            len = cookie.len()
+        );
         return Err(status_error(status, "会话校验"));
     }
 
@@ -380,28 +417,29 @@ async fn console_csrf_token(client: &reqwest::Client, cookie: &str) -> Result<St
     Ok(token.to_string())
 }
 
-/// 官网 console 用量查询的统一入口：先握手 CSRF，再带来源头发请求
+/// 官网 console 用量查询的统一入口：先握手 CSRF，再带用户与会话头
 async fn post_usage_query(
     client: &reqwest::Client,
     cookie: &str,
+    user_id: i64,
     start_time: i64,
     end_time: i64,
 ) -> Result<reqwest::Response, AppError> {
-    let csrf = console_csrf_token(client, cookie).await?;
-    client
-        .post(format!("{BASE_URL}{USAGE_PATH}"))
-        .header("Cookie", cookie)
-        .header(ORIGIN, CONSOLE_ORIGIN)
-        .header(REFERER, format!("{CONSOLE_ORIGIN}/console"))
-        .header(CSRF_HEADER, csrf)
-        .json(&serde_json::json!({
-            "start_time": start_time,
-            "end_time": end_time,
-            "status": "success",
-        }))
-        .send()
-        .await
-        .map_err(network_error)
+    let csrf = console_csrf_token(client, cookie, user_id).await?;
+    with_console_headers(
+        client.post(format!("{BASE_URL}{USAGE_PATH}")),
+        cookie,
+        user_id,
+    )
+    .header(CSRF_HEADER, csrf)
+    .json(&serde_json::json!({
+        "start_time": start_time,
+        "end_time": end_time,
+        "status": "success",
+    }))
+    .send()
+    .await
+    .map_err(network_error)
 }
 
 /// 当日用量查询结果（by-model 失败时保留账户额度数据，不致命）
@@ -413,7 +451,7 @@ struct TodayUsage {
 }
 
 /// 查询当日用量汇总；失败仅记录日志并返回空值，不向上抛错（与账户额度解耦）
-async fn fetch_today_usage(client: &reqwest::Client, cookie: &str) -> TodayUsage {
+async fn fetch_today_usage(client: &reqwest::Client, cookie: &str, user_id: i64) -> TodayUsage {
     let now = Local::now();
     let Some(start_time) = Local
         .with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
@@ -435,7 +473,7 @@ async fn fetch_today_usage(client: &reqwest::Client, cookie: &str) -> TodayUsage
     let mut summary = UsageSummary::default();
     let mut logs_available = false;
     let mut log_count: Option<usize> = None;
-    let response = post_usage_query(client, cookie, start_time, end_time).await;
+    let response = post_usage_query(client, cookie, user_id, start_time, end_time).await;
 
     match response {
         Ok(response) if response.status().is_success() => {
@@ -541,7 +579,7 @@ pub async fn fetch_dashboard(
             cached_user_id
         );
     }
-    let usage = fetch_today_usage(client, cookie).await;
+    let usage = fetch_today_usage(client, cookie, user_id).await;
     Ok((assemble_dashboard(user, usage), user_id))
 }
 
@@ -555,8 +593,8 @@ pub async fn fetch_usage_stats(
     if cookie.is_empty() {
         return Err(AppError::auth("尚未配置 Cookie, 请先登录"));
     }
-    // 先取账户信息：既验证凭据，也确认会话可用
-    fetch_user_info(client, cookie).await?;
+    // 先取账户信息：既验证凭据，也拿到 console 接口必需的 user id
+    let user = fetch_user_info(client, cookie).await?;
 
     let start_time = start
         .and_hms_opt(0, 0, 0)
@@ -569,7 +607,7 @@ pub async fn fetch_usage_stats(
         .map(|dt| dt.timestamp())
         .ok_or_else(|| AppError::data("无法计算区间终点时间戳"))?;
 
-    let response = post_usage_query(client, cookie, start_time, end_time).await?;
+    let response = post_usage_query(client, cookie, user.id, start_time, end_time).await?;
 
     let status = response.status();
     if !status.is_success() {
@@ -646,7 +684,7 @@ mod tests {
         assert!(!error.is_auth());
     }
 
-    /// console 契约：路径带 /v1/console/ 前缀，来源头与 CSRF 头齐备
+    /// console 契约：路径带 /v1/console/ 前缀，来源头、用户头与 CSRF 头齐备
     #[test]
     fn console_usage_contract_uses_console_prefix_and_origin_headers() {
         assert!(super::USAGE_PATH.starts_with("/v1/console/"));
@@ -654,6 +692,42 @@ mod tests {
         assert_eq!(super::CONSOLE_ORIGIN, super::BASE_URL);
         assert_eq!(super::CSRF_HEADER, "X-Console-CSRF");
         assert!(super::CSRF_PATH.starts_with("/api/token/"));
+        // 缺 new-api-user 时官网一律 403「请求来源无效」，握手与查询都必须带
+        assert_eq!(super::USER_HEADER, "new-api-user");
+    }
+
+    /// 来源校验的真相：缺 Sec-Fetch-* 时即使 Origin/Referer/用户/公司域全齐也回 403，
+    /// 带上这三个头（实测）才返回 200。这里锁住握手与查询共用的那组头。
+    #[test]
+    fn console_requests_carry_browser_fetch_metadata_headers() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("应能建客户端");
+        let request = super::with_console_headers(
+            client.get("https://ai.amaxsmp.com/api/token/console-session"),
+            "session=test",
+            105,
+        )
+        .build()
+        .expect("应能构造请求");
+        let headers = request.headers();
+        assert_eq!(
+            headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()),
+            Some("same-origin")
+        );
+        assert_eq!(
+            headers.get("sec-fetch-mode").and_then(|v| v.to_str().ok()),
+            Some("same-origin")
+        );
+        assert_eq!(
+            headers.get("sec-fetch-dest").and_then(|v| v.to_str().ok()),
+            Some("empty")
+        );
+        assert_eq!(
+            headers.get("new-api-user").and_then(|v| v.to_str().ok()),
+            Some("105")
+        );
     }
 
     fn raw_quota_model(name: &str, quota: f64, tokens: i64, requests: i64) -> super::ModelUsageRaw {

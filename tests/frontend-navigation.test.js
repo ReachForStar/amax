@@ -79,7 +79,7 @@ function createHarness({
     'config-form', 'refresh-btn', 'settings-btn', 'last-updated', 'user-name',
     'user-requests', 'today-yuan', 'log-count', 'today-tokens', 'token-detail',
     'quota-percent', 'progress-fill', 'quota-remaining', 'quota-total', 'quota-used',
-    'login-btn', 'cookie-expiry',
+    'login-btn', 'cookie-expiry', 'clear-cookie-btn',
     // 更新区元素
     'app-version', 'update-status', 'check-update-btn', 'apply-update-btn',
     // 通知渠道区元素
@@ -591,6 +591,51 @@ test('点击登录按钮应调用 open_login_window 并进入等待态', async (
   assert.equal(app.elements['login-btn'].disabled, true);
   assert.equal(app.elements['login-btn'].textContent, '等待登录…');
   assert.match(app.elements['config-status'].textContent, /请在窗口中完成登录/);
+});
+
+test('已保存 Cookie 时登录按钮仍先清旧凭据再开登录窗', async () => {
+  // 用户要求无条件重新登录：旧 Cookie 留着会让新登录结果被旧值覆盖
+  const app = createHarness({ config: { has_cookie: true, has_api_key: false, cookie_expires_at: null } });
+  await app.flush();
+  await app.elements['settings-btn'].dispatch('click');
+  await app.flush();
+
+  await app.elements['login-btn'].dispatch('click');
+  await app.flush();
+
+  const clearedAt = app.invokeCalls.indexOf('clear_cookie');
+  const openedAt = app.invokeCalls.indexOf('open_login_window');
+  assert.ok(clearedAt >= 0, '登录应清旧 Cookie');
+  assert.ok(openedAt > clearedAt, '先清旧凭据再打开登录窗');
+});
+
+test('清除 Cookie 需确认后才调用 clear_cookie 并回到未配置状态', async () => {
+  const app = createHarness({ config: { has_cookie: true, has_api_key: false, cookie_expires_at: null } });
+  await app.flush();
+  await app.elements['settings-btn'].dispatch('click');
+  await app.flush();
+
+  assert.equal(app.elements['clear-cookie-btn'].classList.contains('hidden'), false);
+  await app.elements['clear-cookie-btn'].dispatch('click');
+  await app.flush();
+
+  assert.ok(app.invokeCalls.includes('clear_cookie'));
+  assert.equal(app.elements['clear-cookie-btn'].classList.contains('hidden'), true);
+  assert.equal(app.elements['cookie-expiry'].classList.contains('hidden'), true);
+  assert.equal(app.elements['config-screen'].classList.contains('hidden'), false);
+});
+
+test('清除 Cookie 取消确认时不得调用 clear_cookie', async () => {
+  const app = createHarness({ confirm: false, config: { has_cookie: true, has_api_key: false, cookie_expires_at: null } });
+  await app.flush();
+  await app.elements['settings-btn'].dispatch('click');
+  await app.flush();
+
+  await app.elements['clear-cookie-btn'].dispatch('click');
+  await app.flush();
+
+  assert.ok(!app.invokeCalls.includes('clear_cookie'));
+  assert.equal(app.elements['clear-cookie-btn'].classList.contains('hidden'), false);
 });
 
 test('打开登录窗口失败应恢复按钮并提示', async () => {

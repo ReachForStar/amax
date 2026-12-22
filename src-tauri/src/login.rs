@@ -88,14 +88,40 @@ fn settle(flag: &AtomicBool) -> bool {
     !flag.swap(true, Ordering::SeqCst)
 }
 
+/// 清掉 WebView 里保存的站点 Cookie：数据库删了 Cookie 不等于 WebView 的 Cookie 仓也删了，
+/// 不删的话登录窗一加载就命中旧 session（轮询首个 tick 即判定成功并关窗），
+/// 「重新登录」变成秒开秒关。
+fn clear_site_cookies(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(url) = Url::parse(SITE_URL) else {
+        return;
+    };
+    let cookies = match window.cookies_for_url(url) {
+        Ok(cookies) => cookies,
+        Err(error) => {
+            log::warn!("读取站点 Cookie 失败: {error}");
+            return;
+        }
+    };
+    for cookie in cookies {
+        if let Err(error) = window.delete_cookie(cookie) {
+            log::warn!("删除站点 Cookie 失败: {error}");
+        }
+    }
+}
+
+/// 打开官网登录窗。每次调用都重建窗口并清掉旧 Cookie：不清旧 Cookie 的话
+/// WebView 仓储里的旧 session 会让轮询立即判定「已登录」而关窗。
 #[tauri::command]
 pub async fn open_login_window(app: tauri::AppHandle) -> Result<(), AppError> {
-    // 幂等：窗口已存在时仅聚焦，不重复创建/重复轮询
     if let Some(existing) = app.get_webview_window(LOGIN_LABEL) {
-        return existing
-            .set_focus()
-            .map_err(|error| AppError::storage(format!("聚焦登录窗口失败: {error}")));
+        existing
+            .close()
+            .map_err(|error| AppError::storage(format!("关闭旧登录窗口失败: {error}")))?;
     }
+    clear_site_cookies(&app);
 
     let settled = Arc::new(AtomicBool::new(false));
 

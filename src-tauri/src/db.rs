@@ -216,6 +216,19 @@ impl Db {
         Ok(())
     }
 
+    /// 清除已保存的 Cookie 与到期时间，回到未配置状态。
+    /// 必须显式清除：保存时留空表示「不修改」，否则换号或重新登录后旧凭据永远留在库里。
+    pub fn clear_cookie(&mut self) -> Result<(), AppError> {
+        let transaction = self.conn.transaction()?;
+        transaction.execute("DELETE FROM config WHERE key=?1", params!["cookie"])?;
+        transaction.execute(
+            "DELETE FROM config WHERE key=?1",
+            params![KEY_COOKIE_EXPIRES_AT],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn get_cookie(&self) -> Option<String> {
         Self::decrypt_secret(&self.key_dir, self.get_raw("cookie").ok()??)
     }
@@ -894,6 +907,22 @@ mod tests {
             .expect("更新凭据应成功");
         assert_eq!(db.get_cookie_expires_at(), None);
         assert_eq!(db.get_cookie().as_deref(), Some("session=second"));
+    }
+
+    /// 保存时留空表示「不修改」，所以旧 Cookie 只能靠显式清除删除
+    #[test]
+    fn clear_cookie_removes_cookie_and_expires() {
+        let mut db = db_with_config(
+            "session=first",
+            "sk-test",
+            Some("2026-10-01T08:00:00+08:00"),
+        );
+        db.clear_cookie().expect("清除应成功");
+        assert_eq!(db.get_cookie(), None);
+        assert_eq!(db.get_cookie_expires_at(), None);
+        assert!(!db.has_cookie());
+        // API Key 不属于 Cookie，清除不应波及
+        assert_eq!(db.get_api_key().as_deref(), Some("sk-test"));
     }
 
     #[test]

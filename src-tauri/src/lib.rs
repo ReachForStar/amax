@@ -186,6 +186,16 @@ fn save_config(
 }
 
 #[tauri::command]
+fn clear_cookie(state: tauri::State<AppState>) -> Result<(), AppError> {
+    let mut db = state.db.lock().map_err(|_| poisoned("数据库"))?;
+    db.clear_cookie()?;
+    if let Ok(mut cache) = state.user_id_cache.lock() {
+        *cache = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn fetch_dashboard(app: tauri::AppHandle) -> Result<api::DashboardData, AppError> {
     refresh_dashboard(&app, false, false).await
 }
@@ -1232,6 +1242,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             save_config,
+            clear_cookie,
             fetch_dashboard,
             get_local_stats,
             fetch_usage_stats,

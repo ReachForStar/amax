@@ -28,6 +28,7 @@ const cookieInput = $('#cookie-input');
 const apikeyInput = $('#apikey-input');
 const loginBtn = $('#login-btn');
 const cookieExpiryEl = $('#cookie-expiry');
+const clearCookieBtn = $('#clear-cookie-btn');
 const saveBtn = $('#save-btn');
 const configForm = $('#config-form');
 const backBtn = $('#back-btn');
@@ -150,6 +151,7 @@ function resetCredentialForm() {
   apikeyInput.value = '';
   configBaseline = { cookie: '', apiKey: '' };
   configStatus.classList.add('hidden');
+  clearCookieBtn.classList.add('hidden');
 }
 
 // 进入/离开设置页时凭据、告警、渠道一起清空；但「保存并验证」成功只清凭据区——
@@ -254,6 +256,7 @@ function renderCookieExpiry(config) {
   if (!config || !config.has_cookie) {
     cookieExpiryEl.classList.add('hidden');
     cookieExpiryEl.textContent = '';
+    clearCookieBtn.classList.add('hidden');
     return;
   }
   const when = config.cookie_expires_at ? new Date(config.cookie_expires_at) : null;
@@ -261,6 +264,7 @@ function renderCookieExpiry(config) {
     ? `凭据有效期至 ${when.toLocaleString('zh-CN')}（官网下发，仅供展示）`
     : '官网未下发过期时间，失效由服务端判定';
   cookieExpiryEl.classList.remove('hidden');
+  clearCookieBtn.classList.remove('hidden');
 }
 
 configForm.addEventListener('submit', async (event) => {
@@ -629,6 +633,24 @@ async function testChannel(channel, button) {
 
 saveChannelsBtn.addEventListener('click', () => saveChannels());
 clearSmtpAuthCode.addEventListener('click', () => saveChannels({ clearAuthCode: true }));
+
+// 清除已保存的 Cookie：保存时留空表示「不修改」，换号或重新登录后旧凭据会一直留在库里，
+// 必须显式删除才能回到未配置状态
+clearCookieBtn.addEventListener('click', async () => {
+  if (!window.confirm('清除已保存的 Session Cookie？清除后需重新登录。')) return;
+  clearCookieBtn.disabled = true;
+  try {
+    await invoke('clear_cookie');
+    hasSavedCookie = false;
+    resetCredentialForm();
+    showScreen('config');
+    renderCookieExpiry({ has_cookie: false, cookie_expires_at: null });
+  } catch (e) {
+    showConfigError('清除失败：' + getErrorMessage(e));
+  } finally {
+    clearCookieBtn.disabled = false;
+  }
+});
 testNotificationBtn.addEventListener('click', () => testChannel('notification', testNotificationBtn));
 testMeowBtn.addEventListener('click', () => testChannel('meow', testMeowBtn));
 testMailBtn.addEventListener('click', () => testChannel('mail', testMailBtn));
@@ -774,6 +796,10 @@ loginBtn.addEventListener('click', async () => {
   configStatus.textContent = '已打开官网登录窗口，请在窗口中完成登录…';
   configStatus.classList.remove('hidden');
   try {
+    // 总是重新登录：旧 Cookie 可能已失效或属于另一个账号，留着会让新登录结果被旧值覆盖
+    await invoke('clear_cookie');
+    hasSavedCookie = false;
+    renderCookieExpiry({ has_cookie: false, cookie_expires_at: null });
     await invoke('open_login_window');
   } catch (e) {
     setLoginPending(false);

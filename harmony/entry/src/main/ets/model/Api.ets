@@ -2,11 +2,6 @@ import { http } from '@kit.NetworkKit';
 import { ApiError, classifyHttpError } from '../common/Format';
 
 const BASE_URL = 'https://ai.amaxsmp.com';
-// 用量查询必须走 console 前缀：旧的 /v1/logs/ 已下线，官网直接回 410
-const USAGE_PATH = '/v1/console/logs/token-usage/by-model';
-// console 接口校验来源，缺 Origin 直接 403「请求来源无效」
-const CONSOLE_ORIGIN = 'https://ai.amaxsmp.com';
-const CSRF_PATH = '/api/token/console-session';
 const QUOTA_PER_YUAN = 500_000;
 const TIMEOUT_MS = 30_000;
 
@@ -52,34 +47,8 @@ interface UsagePayload {
 interface UsageQuery {
   start_time: number;
   end_time: number;
+  user_id: string;
   status: string;
-}
-
-// 取 console 接口的一次性 CSRF 令牌；不落盘，握手成本一次 RTT
-async function consoleCsrfToken(cookie: string): Promise<string> {
-  const resp = await request(`${BASE_URL}${CSRF_PATH}`, cookie, http.RequestMethod.GET,
-    undefined, { 'Origin': CONSOLE_ORIGIN });
-  if (resp.responseCode !== 200) {
-    throw new ApiError(classifyHttpError(resp.responseCode),
-      resp.responseCode === 401 || resp.responseCode === 403);
-  }
-  const body = parseBody<ConsoleSessionPayload>(resp);
-  if (!body || !body.csrf_token) {
-    throw new ApiError('会话校验失败');
-  }
-  return body.csrf_token;
-}
-
-// 官网 console 用量查询的统一入口：先握手 CSRF，再带来源头发请求
-async function postUsageQuery(cookie: string, query: UsageQuery): Promise<http.HttpResponse> {
-  const csrf = await consoleCsrfToken(cookie);
-  return await request(`${BASE_URL}${USAGE_PATH}`, cookie, http.RequestMethod.POST,
-    query, { 'Origin': CONSOLE_ORIGIN, 'Referer': `${CONSOLE_ORIGIN}/console`,
-      'X-Console-CSRF': csrf });
-}
-
-interface ConsoleSessionPayload {
-  csrf_token: string;
 }
 
 interface TodayRange {
@@ -162,16 +131,13 @@ function commonHeaders(cookie: string): Record<string, string> {
 }
 
 // 单次请求封装：http 对象一次性使用，完成即 destroy
-extraHeaders 只用于 console 接口的来源校验与 CSRF，普通请求不传
 function request(url: string, cookie: string, method: http.RequestMethod,
-  body?: object, extraHeaders?: Record<string, string>): Promise<http.HttpResponse> {
+  body?: object): Promise<http.HttpResponse> {
   return new Promise((resolve, reject) => {
     const req = http.createHttp();
     req.request(url, {
       method: method,
-      header: extraHeaders === undefined
-        ? commonHeaders(cookie)
-        : { ...commonHeaders(cookie), ...extraHeaders },
+      header: commonHeaders(cookie),
       extraData: body === undefined ? undefined : JSON.stringify(body),
       connectTimeout: TIMEOUT_MS,
       readTimeout: TIMEOUT_MS,
@@ -358,29 +324,30 @@ export async function fetchUsageStats(cookie: string, startDate: string,
   // 先校验区间，非法日期/跨度直接抛错，避免浪费网络请求
   const range = dateRangeToUnix(startDate, endDate);
 
-  // 先取账户信息：既验证凭据，也确认会话可用（用量身份由会话决定，不再传 user_id）
+  // by-model 必须携带字符串形式的 user_id，先取账户信息（与 fetchDashboard 相同路径）
   const userResp = await request(`${BASE_URL}/api/user/self`, cookie, http.RequestMethod.GET);
   if (userResp.responseCode !== 200) {
     throw new ApiError(classifyHttpError(userResp.responseCode),
       userResp.responseCode === 401 || userResp.responseCode === 403);
   }
-  // HTTP 200 也可能返回 JSON null 或缺 data：parseBody 不抛错，须显式守卫
-  let hasSession: boolean;
+  let user: UserInfo;
   try {
-    hasSession = !!parseBody<UserSelfPayload>(userResp)?.data;
+    user = (parseBody<UserSelfPayload>(userResp)).data;
   } catch (error) {
     throw new ApiError('数据解析失败');
   }
-  if (!hasSession) {
+  if (!user) {
     throw new ApiError('数据解析失败');
   }
 
   const query: UsageQuery = {
     start_time: range.start,
     end_time: range.end,
+    user_id: String(user.id),
     status: 'success',
   };
-  const logsResp = await postUsageQuery(cookie, query);
+  const logsResp = await request(`${BASE_URL}/v1/logs/token-usage/by-model`, cookie,
+    http.RequestMethod.POST, query);
   if (logsResp.responseCode !== 200) {
     throw new ApiError(classifyHttpError(logsResp.responseCode),
       logsResp.responseCode === 401 || logsResp.responseCode === 403);
@@ -433,9 +400,11 @@ export async function fetchDashboard(cookie: string): Promise<DashboardData> {
     const query: UsageQuery = {
       start_time: range.start,
       end_time: range.end,
+      user_id: String(user.id),
       status: 'success',
     };
-    const logsResp = await postUsageQuery(cookie, query);
+    const logsResp = await request(`${BASE_URL}/v1/logs/token-usage/by-model`, cookie,
+      http.RequestMethod.POST, query);
     if (logsResp.responseCode === 200) {
       const payload = parseBody<UsagePayload>(logsResp);
       if (payload.summary) {
