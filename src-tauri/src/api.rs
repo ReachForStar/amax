@@ -2,12 +2,20 @@
 
 use crate::error::AppError;
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
-use reqwest::header::{ACCEPT, ACCEPT_ENCODING, HeaderMap, HeaderValue, USER_AGENT};
+use reqwest::header::{
+    ACCEPT, ACCEPT_ENCODING, HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGENT,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 const BASE_URL: &str = "https://ai.amaxsmp.com";
+/// 用量查询必须走 console 前缀：旧的 `/v1/logs/` 已下线，官网直接回 410
+const USAGE_PATH: &str = "/v1/console/logs/token-usage/by-model";
+/// console 接口校验来源，缺 Origin 直接 403「请求来源无效」
+const CONSOLE_ORIGIN: &str = "https://ai.amaxsmp.com";
+const CSRF_PATH: &str = "/api/token/console-session";
+const CSRF_HEADER: &str = "X-Console-CSRF";
 pub const QUOTA_PER_YUAN: f64 = 500_000.0;
 
 #[derive(Deserialize)]
@@ -345,6 +353,57 @@ async fn fetch_user_info(client: &reqwest::Client, cookie: &str) -> Result<UserI
     Ok(envelope.data)
 }
 
+/// 取 console 接口的一次性 CSRF 令牌；不落库，握手成本一次 RTT
+async fn console_csrf_token(client: &reqwest::Client, cookie: &str) -> Result<String, AppError> {
+    let response = client
+        .get(format!("{BASE_URL}{CSRF_PATH}"))
+        .header("Cookie", cookie)
+        .header(ORIGIN, CONSOLE_ORIGIN)
+        .send()
+        .await
+        .map_err(network_error)?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(status_error(status, "会话校验"));
+    }
+
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|error| AppError::data(format!("会话校验响应解析失败: {error}")))?;
+    let token = body
+        .get("csrf_token")
+        .and_then(|value| value.as_str())
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| AppError::data("会话校验响应缺少 csrf_token"))?;
+    Ok(token.to_string())
+}
+
+/// 官网 console 用量查询的统一入口：先握手 CSRF，再带来源头发请求
+async fn post_usage_query(
+    client: &reqwest::Client,
+    cookie: &str,
+    start_time: i64,
+    end_time: i64,
+) -> Result<reqwest::Response, AppError> {
+    let csrf = console_csrf_token(client, cookie).await?;
+    client
+        .post(format!("{BASE_URL}{USAGE_PATH}"))
+        .header("Cookie", cookie)
+        .header(ORIGIN, CONSOLE_ORIGIN)
+        .header(REFERER, format!("{CONSOLE_ORIGIN}/console"))
+        .header(CSRF_HEADER, csrf)
+        .json(&serde_json::json!({
+            "start_time": start_time,
+            "end_time": end_time,
+            "status": "success",
+        }))
+        .send()
+        .await
+        .map_err(network_error)
+}
+
 /// 当日用量查询结果（by-model 失败时保留账户额度数据，不致命）
 #[derive(Default)]
 struct TodayUsage {
@@ -354,7 +413,7 @@ struct TodayUsage {
 }
 
 /// 查询当日用量汇总；失败仅记录日志并返回空值，不向上抛错（与账户额度解耦）
-async fn fetch_today_usage(client: &reqwest::Client, cookie: &str, user_id: i64) -> TodayUsage {
+async fn fetch_today_usage(client: &reqwest::Client, cookie: &str) -> TodayUsage {
     let now = Local::now();
     let Some(start_time) = Local
         .with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
@@ -376,17 +435,7 @@ async fn fetch_today_usage(client: &reqwest::Client, cookie: &str, user_id: i64)
     let mut summary = UsageSummary::default();
     let mut logs_available = false;
     let mut log_count: Option<usize> = None;
-    let response = client
-        .post(format!("{BASE_URL}/v1/logs/token-usage/by-model"))
-        .header("Cookie", cookie)
-        .json(&serde_json::json!({
-            "start_time": start_time,
-            "end_time": end_time,
-            "user_id": user_id.to_string(),
-            "status": "success",
-        }))
-        .send()
-        .await;
+    let response = post_usage_query(client, cookie, start_time, end_time).await;
 
     match response {
         Ok(response) if response.status().is_success() => {
@@ -473,8 +522,7 @@ fn assemble_dashboard(user: UserInfo, usage: TodayUsage) -> DashboardData {
 }
 
 /// 拉取看板数据；返回 (数据, 当前 user_id) 供调用方缓存。
-/// cached_user_id 有效时并行发账户信息与当日用量请求，省一个 RTT；
-/// 账户 id 与缓存不一致（更换 Cookie）时按新 id 重查用量，保证数据正确。
+/// 用量查询的身份由会话决定，缓存 id 只用于识别换号后的重查。
 pub async fn fetch_dashboard(
     client: &reqwest::Client,
     cookie: &str,
@@ -484,31 +532,16 @@ pub async fn fetch_dashboard(
         return Err(AppError::auth("尚未配置 Cookie, 请先登录"));
     }
 
-    let Some(cached_id) = cached_user_id else {
-        // 无缓存：串行取账户信息后查询用量
-        let user = fetch_user_info(client, cookie).await?;
-        let user_id = user.id;
-        let usage = fetch_today_usage(client, cookie, user_id).await;
-        return Ok((assemble_dashboard(user, usage), user_id));
-    };
-
-    // 有缓存：并行发两个请求，账户信息校验 id 一致性
-    let (user_result, usage) = tokio::join!(
-        fetch_user_info(client, cookie),
-        fetch_today_usage(client, cookie, cached_id),
-    );
-    let user = user_result?;
+    // 先取账户信息：既验证凭据，也拿到当前会话身份
+    let user = fetch_user_info(client, cookie).await?;
     let user_id = user.id;
-    let usage = if user_id == cached_id {
-        usage
-    } else {
-        // 账户已切换：按新 id 重查当日用量
+    if cached_user_id.is_some() && cached_user_id != Some(user_id) {
         log::warn!(
-            "user_id 缓存失效（{cached_id} → {}），按新 id 重查用量",
-            user_id
+            "user_id 缓存失效（{:?} → {user_id}），按当前会话重查用量",
+            cached_user_id
         );
-        fetch_today_usage(client, cookie, user_id).await
-    };
+    }
+    let usage = fetch_today_usage(client, cookie).await;
     Ok((assemble_dashboard(user, usage), user_id))
 }
 
@@ -522,7 +555,8 @@ pub async fn fetch_usage_stats(
     if cookie.is_empty() {
         return Err(AppError::auth("尚未配置 Cookie, 请先登录"));
     }
-    let user = fetch_user_info(client, cookie).await?;
+    // 先取账户信息：既验证凭据，也确认会话可用
+    fetch_user_info(client, cookie).await?;
 
     let start_time = start
         .and_hms_opt(0, 0, 0)
@@ -535,18 +569,7 @@ pub async fn fetch_usage_stats(
         .map(|dt| dt.timestamp())
         .ok_or_else(|| AppError::data("无法计算区间终点时间戳"))?;
 
-    let response = client
-        .post(format!("{BASE_URL}/v1/logs/token-usage/by-model"))
-        .header("Cookie", cookie)
-        .json(&serde_json::json!({
-            "start_time": start_time,
-            "end_time": end_time,
-            "user_id": user.id.to_string(),
-            "status": "success",
-        }))
-        .send()
-        .await
-        .map_err(network_error)?;
+    let response = post_usage_query(client, cookie, start_time, end_time).await?;
 
     let status = response.status();
     if !status.is_success() {
@@ -597,6 +620,40 @@ mod tests {
         let error = status_error(StatusCode::NOT_FOUND, "账户查询");
         assert_eq!(error.code, ErrorCode::Data);
         assert!(error.message.contains("账户查询失败"));
+    }
+
+    /// CSRF 握手与用量查询同用 status_error：会话失效必须归 auth，可重试故障归 network
+    #[test]
+    fn csrf_handshake_failure_uses_the_same_grading_as_usage_query() {
+        use super::status_error;
+        use crate::error::ErrorCode;
+        use reqwest::StatusCode;
+
+        for code in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+            let error = status_error(code, "会话校验");
+            assert_eq!(error.code, ErrorCode::Auth, "握手 {code} 应归 auth");
+        }
+        for code in [
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::TOO_MANY_REQUESTS,
+        ] {
+            let error = status_error(code, "会话校验");
+            assert_eq!(error.code, ErrorCode::Network, "握手 {code} 应归 network");
+        }
+        // 410/404 说明路径或契约又变了，不能当成凭据失效让用户重登
+        let error = status_error(StatusCode::GONE, "用量查询");
+        assert_eq!(error.code, ErrorCode::Data);
+        assert!(!error.is_auth());
+    }
+
+    /// console 契约：路径带 /v1/console/ 前缀，来源头与 CSRF 头齐备
+    #[test]
+    fn console_usage_contract_uses_console_prefix_and_origin_headers() {
+        assert!(super::USAGE_PATH.starts_with("/v1/console/"));
+        assert!(!super::USAGE_PATH.starts_with("/v1/logs/"));
+        assert_eq!(super::CONSOLE_ORIGIN, super::BASE_URL);
+        assert_eq!(super::CSRF_HEADER, "X-Console-CSRF");
+        assert!(super::CSRF_PATH.starts_with("/api/token/"));
     }
 
     fn raw_quota_model(name: &str, quota: f64, tokens: i64, requests: i64) -> super::ModelUsageRaw {

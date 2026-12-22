@@ -1,6 +1,6 @@
 ---
 type: index
-updated: 2026-10-08
+updated: 2026-12-22
 ---
 
 # Wiki 索引
@@ -21,8 +21,13 @@ updated: 2026-10-08
 - [Linux 凭据加密采用本机密钥文件 + AES-256-GCM](decisions/linux-credential-storage.md) — DPAPI 之外的 Unix 方案：密钥文件 + ring AES-GCM 的取舍、迁移口径与影响。
 - [Linux 发布 deb + AppImage，仅 AppImage 走应用内自更新](decisions/linux-release-and-update.md) — 双产物分流（manual 状态）、ubuntu-22.04 构建与四作业发布链路。
 
+## 规格 specs
+
+- [官网用量接口迁移到 /v1/console/ 的适配规格](specs/console-api-migration.md) — 问题陈述、验收标准（含失败边界）、设计决策与验证方式。
+
 ## 查询沉淀 queries
 
+- [官网用量接口迁移到 /v1/console/（旧路径 410）](queries/console-api-migration.md) — 旧路径 410、新路径需 Origin + CSRF、请求体去掉 user_id，桌面端与手机端同步改造。
 - [桌面官网请求受系统代理影响](queries/desktop-direct-network.md) — 直连证据、客户端隔离和验证状态。
 - [Linux 登录窗口不显示：系统代理挂起 WebKitGTK 加载](queries/linux-webview-proxy-hang.md) — 根因、GIO resolver 直连 + 10 秒兜底修复、测试时「已登录即关窗」陷阱。
 - [CI checkout 后处理警告：误提交的 worktree gitlink](queries/ci-worktree-gitlink-warning.md) — 根因（gitlink 无 .gitmodules、git 2.55 更严格）与待定的清理方式。
