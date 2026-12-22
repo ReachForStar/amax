@@ -57,11 +57,11 @@ status: active
 - 所有 console 请求走 `with_console_headers()` 一个入口，避免漏头；`console_csrf_token()` 与 `post_usage_query()` 共用。
 - CSRF 值只在单次请求生命周期内持有，不落库、不进 `AppState`。
 - 清 Cookie 由后端 `clear_cookie` command（DB 事务删 `cookie` + `cookie_expires_at`）与 `login.rs` 清 WebView 站点 Cookie 两处配合，缺一都会让旧会话复活。
-- 手机端 `harmony/.../model/Api.ets` 本次不改（用户明确要求），仍指旧路径。
+- 手机端 `harmony/.../model/Api.ets` 同步迁移：同一 `mergedHeaders()` 入口、同一组头，`UsageQuery` 不含 `user_id`。
 
 ## 范围外
 
-- 手机端适配（用户另行处理）。
+- 手机端真实数据链路验证（需真机 + 有效 Cookie）。
 - `.claude/worktrees` 的 gitlink 清理。
 
 ## 验证方式

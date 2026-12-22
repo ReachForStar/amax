@@ -57,7 +57,7 @@ API Key（`.env` 的 `APIKEY`，`sk-` 前缀）只对 `/v1/*` 推理端点有效
 - `fetch_today_usage` 去掉 `user_id` 参数；`fetch_dashboard` 先取账户信息再查用量（不再并行）。
 - 错误分级沿用 `status_error`：401/403 → `auth`，429/5xx → `network`，410/404 → `data`。
 
-手机端 `harmony/.../model/Api.ets` 本次**未改**（用户明确要求），仍指向旧路径。
+手机端 `harmony/.../model/Api.ets` 同步迁移（2026-12-22 补）：`UsageQuery` 去掉 `user_id`，新增 `ConsoleHeaders` / `mergedHeaders()` 统一加 `Sec-Fetch-*`、`Origin`、`Referer`、`X-Company-Domain`、`new-api-user`（ArkTS 不支持对象展开，故不用 `{ ...commonHeaders }`），`consoleCsrfToken()` + `postUsageQuery()` 与桌面端同口径。
 
 ## 同时修的两个登录问题
 
@@ -76,7 +76,7 @@ API Key（`.env` 的 `APIKEY`，`sk-` 前缀）只对 `/v1/*` 推理端点有效
 - `src-tauri/src/db.rs`、`src-tauri/src/lib.rs`：`clear_cookie`。
 - `src-tauri/src/login.rs`：打开登录窗前清 WebView 站点 Cookie。
 - `dist/app.js`、`dist/index.html`：清除按钮与登录按钮无条件重登。
-- `harmony/entry/src/main/ets/model/Api.ets`：待办（本次未动）。
+- `harmony/entry/src/main/ets/model/Api.ets`：手机端同源实现（已迁移到 console 前缀）。
 
 ## 复发预防
 

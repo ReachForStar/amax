@@ -2,6 +2,13 @@ import { http } from '@kit.NetworkKit';
 import { ApiError, classifyHttpError } from '../common/Format';
 
 const BASE_URL = 'https://ai.amaxsmp.com';
+// 用量查询必须走 console 前缀：旧的 /v1/logs/ 已下线，官网直接回 410
+const USAGE_PATH = '/v1/console/logs/token-usage/by-model';
+// console 接口校验来源，缺 Origin 直接 403「请求来源无效」
+const CONSOLE_ORIGIN = 'https://ai.amaxsmp.com';
+// 官网前端给所有请求加的基座头，值是 window.location.hostname（不带协议），缺失时回 403
+const COMPANY_DOMAIN = 'ai.amaxsmp.com';
+const CSRF_PATH = '/api/token/console-session';
 const QUOTA_PER_YUAN = 500_000;
 const TIMEOUT_MS = 30_000;
 
@@ -44,11 +51,38 @@ interface UsagePayload {
   summary: UsageSummaryRaw;
 }
 
+// 身份由 console 的 new-api-user 头传递，请求体不再带 user_id（与桌面版同口径）
 interface UsageQuery {
   start_time: number;
   end_time: number;
-  user_id: string;
   status: string;
+}
+
+// 取 console 接口的一次性 CSRF 令牌；不落盘，握手成本一次 RTT
+async function consoleCsrfToken(cookie: string, userId: number): Promise<string> {
+  const resp = await request(`${BASE_URL}${CSRF_PATH}`, cookie, http.RequestMethod.GET,
+    undefined, { userId: userId });
+  if (resp.responseCode !== 200) {
+    throw new ApiError(classifyHttpError(resp.responseCode),
+      resp.responseCode === 401 || resp.responseCode === 403);
+  }
+  const body = parseBody<ConsoleSessionPayload>(resp);
+  if (!body || !body.csrf_token) {
+    throw new ApiError('会话校验失败');
+  }
+  return body.csrf_token;
+}
+
+// 官网 console 用量查询的统一入口：先握手 CSRF，再带来源头发请求
+async function postUsageQuery(cookie: string, userId: number,
+  query: UsageQuery): Promise<http.HttpResponse> {
+  const csrf = await consoleCsrfToken(cookie, userId);
+  return await request(`${BASE_URL}${USAGE_PATH}`, cookie, http.RequestMethod.POST,
+    query, { userId: userId, csrfToken: csrf });
+}
+
+interface ConsoleSessionPayload {
+  csrf_token: string;
 }
 
 interface TodayRange {
@@ -130,14 +164,38 @@ function commonHeaders(cookie: string): Record<string, string> {
   };
 }
 
+// console 接口的来源校验与 CSRF 附加头，普通请求不传
+interface ConsoleHeaders {
+  userId: number;
+  csrfToken?: string;
+}
+
+// 来源校验看的是浏览器 fetch 元信息头（Sec-Fetch-*）：缺了就算 Origin/Referer 全齐也回 403
+function mergedHeaders(cookie: string, console?: ConsoleHeaders): Record<string, string> {
+  const headers: Record<string, string> = commonHeaders(cookie);
+  if (console !== undefined) {
+    headers['Sec-Fetch-Site'] = 'same-origin';
+    headers['Sec-Fetch-Mode'] = 'same-origin';
+    headers['Sec-Fetch-Dest'] = 'empty';
+    headers['Origin'] = CONSOLE_ORIGIN;
+    headers['Referer'] = `${CONSOLE_ORIGIN}/console`;
+    headers['X-Company-Domain'] = COMPANY_DOMAIN;
+    headers['new-api-user'] = String(console.userId);
+    if (console.csrfToken !== undefined) {
+      headers['X-Console-CSRF'] = console.csrfToken;
+    }
+  }
+  return headers;
+}
+
 // 单次请求封装：http 对象一次性使用，完成即 destroy
 function request(url: string, cookie: string, method: http.RequestMethod,
-  body?: object): Promise<http.HttpResponse> {
+  body?: object, consoleHeaders?: ConsoleHeaders): Promise<http.HttpResponse> {
   return new Promise((resolve, reject) => {
     const req = http.createHttp();
     req.request(url, {
       method: method,
-      header: commonHeaders(cookie),
+      header: mergedHeaders(cookie, consoleHeaders),
       extraData: body === undefined ? undefined : JSON.stringify(body),
       connectTimeout: TIMEOUT_MS,
       readTimeout: TIMEOUT_MS,
@@ -324,7 +382,7 @@ export async function fetchUsageStats(cookie: string, startDate: string,
   // 先校验区间，非法日期/跨度直接抛错，避免浪费网络请求
   const range = dateRangeToUnix(startDate, endDate);
 
-  // by-model 必须携带字符串形式的 user_id，先取账户信息（与 fetchDashboard 相同路径）
+  // console 的 new-api-user 头需要用户 id，先取账户信息（与 fetchDashboard 相同路径）
   const userResp = await request(`${BASE_URL}/api/user/self`, cookie, http.RequestMethod.GET);
   if (userResp.responseCode !== 200) {
     throw new ApiError(classifyHttpError(userResp.responseCode),
@@ -343,11 +401,9 @@ export async function fetchUsageStats(cookie: string, startDate: string,
   const query: UsageQuery = {
     start_time: range.start,
     end_time: range.end,
-    user_id: String(user.id),
     status: 'success',
   };
-  const logsResp = await request(`${BASE_URL}/v1/logs/token-usage/by-model`, cookie,
-    http.RequestMethod.POST, query);
+  const logsResp = await postUsageQuery(cookie, user.id, query);
   if (logsResp.responseCode !== 200) {
     throw new ApiError(classifyHttpError(logsResp.responseCode),
       logsResp.responseCode === 401 || logsResp.responseCode === 403);
@@ -400,11 +456,9 @@ export async function fetchDashboard(cookie: string): Promise<DashboardData> {
     const query: UsageQuery = {
       start_time: range.start,
       end_time: range.end,
-      user_id: String(user.id),
       status: 'success',
     };
-    const logsResp = await request(`${BASE_URL}/v1/logs/token-usage/by-model`, cookie,
-      http.RequestMethod.POST, query);
+    const logsResp = await postUsageQuery(cookie, user.id, query);
     if (logsResp.responseCode === 200) {
       const payload = parseBody<UsagePayload>(logsResp);
       if (payload.summary) {
