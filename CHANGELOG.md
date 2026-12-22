@@ -4,13 +4,6 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，小节标题必须为 `## [版本号]` 形式。
 
-## [Unreleased]
-
-### 变更
-
-- 仓库维护：解除对 `.claude/worktrees/`、`.codegraph/`、`.superpowers/` 等本机工具生成物的版本跟踪（消除 CI checkout 的 gitlink 警告），`.gitignore` 补 `.env` 与 `task_todo/`。
-- HarmonyOS 端删除 `common/Notify.ets`（被告警引擎取代后已无引用）。
-
 ## [0.3.0] - 2026-12-22
 
 ### 新增
@@ -23,6 +16,7 @@
 
 - **「使用官网登录获取」总是重新登录**（桌面端与手机端）：点击后先清掉本机旧 Cookie，再关闭旧登录窗口、清掉 WebView 中的站点 Cookie 并重新打开登录页。此前已有会话时窗口会「秒开秒关」，并把旧 Cookie 写回本机。
 - **官网用量接口迁移**（桌面端与手机端）：旧路径 `/v1/logs/token-usage/by-model` 已被官网下线（返回 410）。新接口改为先取 CSRF 令牌，并在请求中携带浏览器 fetch 元信息头（`Sec-Fetch-Site/Mode/Dest`；缺失时官网返回 403「请求来源无效」，只补 Origin/Referer 无效）；请求体不再传 `user_id`，身份由会话决定。
+- 仓库维护：解除对 `.claude/worktrees/`、`.codegraph/`、`.superpowers/` 等本机工具生成物的版本跟踪（消除 CI checkout 的 gitlink 警告），`.gitignore` 补 `.env` 与 `task_todo/`；HarmonyOS 端删除被告警引擎取代后已无引用的 `common/Notify.ets`。
 
 ### 修复
 
@@ -30,6 +24,7 @@
 - Linux 登录窗口不显示：系统代理（GNOME manual）会让 WebKitGTK 连接官网挂起，现改为进程内直连解析并加 10 秒兜底显示。
 - Linux 凭据偶发读取失败：密钥文件并发读取存在竞争（可能读到另一线程刚创建、尚未写完的空文件），现用进程级互斥锁串行化。
 - Linux 编译与打包：修正图标 RGBA 格式、Cargo 段落归属与 IO 错误映射；应用内更新包形态校正为原始 AppImage。
+- 发布链：Linux 产物上传前摊平（upload-artifact 对跨目录多 glob 按公共前缀嵌套子目录，首发时清单生成找不到 AppImage、发布失败；本版按修复后链路重新发布）。
 
 ## [0.2.6] - 2026-09-29
 
