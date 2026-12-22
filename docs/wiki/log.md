@@ -60,3 +60,5 @@
 ## [2026-12-22] fix | 定位 403 真因：console 接口要 Sec-Fetch-* 头（缺则「请求来源无效」）；看板恢复真实数据；补清除 Cookie 与无条件重登
 
 ## [2026-12-22] fix | 手机端 Api.ets 迁移到 /v1/console/：Sec-Fetch-* 头与 CSRF 握手，请求体去掉 user_id
+
+## [2026-12-22] fix | 清理误提交工具目录：解除 .claude/worktrees 等 12 gitlink（966486d），CI Post Checkout 警告消失；.gitignore 补 .env/task_todo，保留 dist/ 跟踪
