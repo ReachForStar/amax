@@ -52,3 +52,5 @@
 ## [2026-10-08] query | 定位 CI checkout 警告根因：误提交的 .claude worktree gitlink（无 .gitmodules），清理待定
 
 ## [2026-12-22] fix | 官网用量接口迁移到 /v1/console/：旧路径 410，新路径需 Origin + CSRF 且请求体去掉 user_id；桌面端与手机端同步改造，128 条测试通过
+
+## [2026-12-22] docs | 同步旧接口路径：CLAUDE.md/README 改指 /v1/console/，desktop-direct-network 页补迁移交叉引用
