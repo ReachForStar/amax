@@ -166,13 +166,21 @@ export async function getCookieSource(): Promise<string> {
   return await requireConfig().get(KEY_COOKIE_SOURCE, 'manual') as string;
 }
 
-export async function clearCredentials(): Promise<void> {
+// 清除已保存的 Cookie 与到期时间，回到未配置状态。
+// 必须显式清除：手动保存时留空表示「不修改」，否则换号或重新登录后旧凭据永远留在库里。
+// API Key 不属于 Cookie，清除不应波及。
+export async function clearCookie(): Promise<void> {
   const store = requireConfig();
   await store.delete(KEY_COOKIE);
-  await store.delete(KEY_API_KEY);
   await store.delete(KEY_COOKIE_SOURCE);
   await store.delete(KEY_COOKIE_EXPIRES_AT);
   await store.flush();
+}
+
+export async function clearCredentials(): Promise<void> {
+  const store = requireConfig();
+  await store.delete(KEY_API_KEY);
+  await clearCookie();
 }
 
 // ═══ 告警配置与账本 ═══

@@ -6,7 +6,7 @@ import { Theme } from '../common/Theme';
 import { GridBackground } from '../common/GridBackground';
 import { AlertPanel } from '../common/AlertPanel';
 import { ApiError, formatLocalDateTime } from '../common/Format';
-import { getCookie, getCookieExpiresAt, saveCookie, saveApiKey, clearCredentials } from '../model/Store';
+import { getCookie, getCookieExpiresAt, saveCookie, saveApiKey, clearCookie } from '../model/Store';
 import { fetchDashboard } from '../model/Api';
 
 const RELOGIN_HINT = '请点击「前往登录（推荐）」重新获取';
@@ -84,13 +84,54 @@ struct ConfigPage {
     }
   }
 
+  // 总是重新登录：旧 Cookie 可能已失效或属于另一个账号，留着会让新登录结果被旧值覆盖
   async gotoLogin(): Promise<void> {
     try {
+      await this.discardCookie();
       await this.getUIContext().getRouter().pushUrl({ url: 'pages/LoginPage' });
     } catch (error) {
       const reason = error instanceof Error ? error.message : JSON.stringify(error);
       console.error(`跳转登录页失败：${reason}`);
       this.setStatus('跳转登录页失败，请重试', true);
+    }
+  }
+
+  // 删库里的 Cookie 并复位页面展示；API Key 不属于 Cookie，保留
+  private async discardCookie(): Promise<void> {
+    await clearCookie();
+    this.hasCookie = false;
+    this.cookieExpiresAt = null;
+  }
+
+  // 清除需确认：桌面端 confirm()，手机端对齐为 AlertDialog
+  private confirmClearCookie(): void {
+    this.getUIContext().showAlertDialog({
+      title: '清除已保存的 Cookie？',
+      message: '清除后需重新登录。',
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '清除',
+        fontColor: Theme.error,
+        action: () => {
+          this.clearCookieWithFeedback();
+        }
+      }
+    });
+  }
+
+  private async clearCookieWithFeedback(): Promise<void> {
+    try {
+      await this.discardCookie();
+      this.cookieInput = '';
+      this.setStatus('已清除已保存的 Cookie，请重新登录', false);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : JSON.stringify(error);
+      console.error(`清除 Cookie 失败：${reason}`);
+      this.setStatus('清除失败，请重试', true);
     }
   }
 
@@ -126,13 +167,6 @@ struct ConfigPage {
     }
   }
 
-  async relogin(): Promise<void> {
-    await clearCredentials();
-    this.hasCookie = false;
-    this.setStatus('', false);
-    await this.gotoLogin();
-  }
-
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       GridBackground()
@@ -152,15 +186,6 @@ struct ConfigPage {
               .margin({ top: -12 })
           }
 
-          if (this.hasCookie) {
-            Button('重新登录（清除现有凭据）')
-              .width('100%').height(44)
-              .backgroundColor(Theme.surfaceRaised).fontColor(Theme.accent)
-              .border({ width: 1, color: Theme.accent, radius: 4 })
-              .enabled(!this.busy)
-              .onClick(() => this.relogin())
-          }
-
           Button('前往登录（推荐）')
             .width('100%').height(48)
             .backgroundColor(Theme.accent).fontColor('#f7faf7')
@@ -169,8 +194,20 @@ struct ConfigPage {
             .onClick(() => this.gotoLogin())
 
           Column({ space: 10 }) {
-            Text('或手动粘贴 Session Cookie')
-              .fontSize(13).fontWeight(FontWeight.Medium).fontColor(Theme.ink)
+            Row() {
+              Text('或手动粘贴 Session Cookie')
+                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(Theme.ink)
+              Blank()
+              if (this.hasCookie) {
+                Button('清除')
+                  .height(26).fontSize(11)
+                  .backgroundColor(Theme.surfaceRaised).fontColor(Theme.accent)
+                  .border({ width: 1, color: Theme.line, radius: 4 })
+                  .enabled(!this.busy)
+                  .onClick(() => this.confirmClearCookie())
+              }
+            }
+            .width('100%')
             TextArea({ placeholder: 'session=MTc4MzQyOTkyN3xE...', text: this.cookieInput })
               .height(80).fontSize(12).fontFamily(Theme.fontMono)
               .backgroundColor(Theme.surfaceRaised)

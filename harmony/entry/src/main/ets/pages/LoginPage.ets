@@ -41,7 +41,19 @@ struct LoginPage {
   private timeoutTimer: number = -1;
 
   aboutToAppear(): void {
+    this.clearWebviewCookies();
     this.startLoginTimeout();
+  }
+
+  // 清掉 WebView 里保存的站点 Cookie：库里删了 Cookie 不等于 WebView 的 Cookie 仓也删了，
+  // 不删的话登录页一加载就命中旧 session，轮询首个 tick 即判定成功并跳走，「重新登录」变成秒开秒走
+  private clearWebviewCookies(): void {
+    try {
+      webview.WebCookieManager.clearAllCookiesSync();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : JSON.stringify(error);
+      console.error(`清除 WebView Cookie 失败：${reason}`);
+    }
   }
 
   aboutToDisappear(): void {
