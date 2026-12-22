@@ -5,13 +5,13 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "C:\\Users\\xyx\\.ohos\\config\\default_harmony_V1sbLpjYIaF3CWObqvfNzePsiUWTIibqPsAfZquAcKM=.cer",
+          "certpath": "C:\\Users\\hp\\.ohos\\config\\default_harmony_uZpnY413HGf2gUCptT1dvNcpt5C_dfWEoS6yfEVgkws=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001BAEDE0B930E50682BB81711BF86B369D272F287CE2DD2E9BEBD4D0C72421DF05ADFF4F5233E3A90",
-          "profile": "C:\\Users\\xyx\\.ohos\\config\\default_harmony_V1sbLpjYIaF3CWObqvfNzePsiUWTIibqPsAfZquAcKM=.p7b",
+          "keyPassword": "0000001BA5328AC81684EFAE8D8C692FC409B4F090583272A42763EDE28E5B9262B28BAB8ABBAD1827853A",
+          "profile": "C:\\Users\\hp\\.ohos\\config\\default_harmony_uZpnY413HGf2gUCptT1dvNcpt5C_dfWEoS6yfEVgkws=.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\xyx\\.ohos\\config\\default_harmony_V1sbLpjYIaF3CWObqvfNzePsiUWTIibqPsAfZquAcKM=.p12",
-          "storePassword": "0000001BA46CBED1870C3BBED7F385AB23A19ACCFD3DB810F9382B4DA89519568F981BB17B81595A83566D"
+          "storeFile": "C:\\Users\\hp\\.ohos\\config\\default_harmony_uZpnY413HGf2gUCptT1dvNcpt5C_dfWEoS6yfEVgkws=.p12",
+          "storePassword": "0000001BE5A1D80F64599B4A1ABEF46B4607B459A6B3856496589CFEDBB2D4D9477E703EC5AE1EF85ED434"
         }
       }
     ],
@@ -19,8 +19,8 @@
       {
         "name": "default",
         "signingConfig": "default",
-        "targetSdkVersion": "6.1.0(23)",
-        "compatibleSdkVersion": "6.1.0(23)",
+        "targetSdkVersion": "26.0.1",
+        "compatibleSdkVersion": "26.0.1",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
           "strictMode": {

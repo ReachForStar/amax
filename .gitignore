@@ -8,7 +8,7 @@ tmp/
 # HarmonyOS
 harmony/**/build/
 harmony/.hvigor/
-harmony/.homegraph/
+.homegraph/
 harmony/**/oh_modules/
 harmony/.idea/
 harmony/**/*.har
