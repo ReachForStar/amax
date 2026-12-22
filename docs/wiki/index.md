@@ -32,3 +32,4 @@ updated: 2026-12-22
 - [桌面官网请求受系统代理影响](queries/desktop-direct-network.md) — 直连证据、客户端隔离和验证状态。
 - [Linux 登录窗口不显示：系统代理挂起 WebKitGTK 加载](queries/linux-webview-proxy-hang.md) — 根因、GIO resolver 直连 + 10 秒兜底修复、测试时「已登录即关窗」陷阱。
 - [CI checkout 后处理警告：误提交的 worktree gitlink](queries/ci-worktree-gitlink-warning.md) — 根因（gitlink 无 .gitmodules、git 2.55 更严格）与已执行的清理（966486d，CI 警告消失）。
+- [upload-artifact 多 glob 上传把产物嵌套，清单找不到 AppImage](queries/ci-artifact-nesting.md) — v0.3.0 首发 publish 失败根因（公共前缀保留目录）与摊平上传修复。

@@ -3,7 +3,7 @@ title: 桌面安装包与前端资源
 type: entity
 tags: [Tauri, Windows, Linux, MSI, deb, AppImage, 发布]
 created: 2026-09-29
-updated: 2026-10-08
+updated: 2026-12-22
 status: active
 ---
 
@@ -52,3 +52,4 @@ status: active
 - 2026-10-08：系统依赖装齐后首次全量编译：`cargo fmt --check`、`clippy -D warnings`、`cargo test`（Rust 126 项）与前端 66 条回归全部通过。首轮编译暴露三处问题并修复（详见「Linux 构建约束」）：`icons/32x32.png` 由调色板 PNG 转 RGBA（`compare -metric AE` 逐像素比对为 0）、`lettre`/`url` 移回 `[dependencies]`、密钥目录创建错误显式映射 `AppError::storage`。首次 `workflow_dispatch` 验证运行 37740472558 正是倒在这三处上（Windows 作业 E0277、Linux 作业 11 个错误），修复后需重新触发验证。
 - 2026-10-08：本地打包链验证：`cargo tauri build` 产出 `AMAX.Dashboard_0.2.6_amd64.deb` 与 `AMAX.Dashboard_0.2.6_amd64.AppImage`（各自带 `.sig`）；`scripts/verify-desktop-bundle.sh --require-signatures` 通过（程序版本、功能标记、签名齐全）。从 `target/release/amax` 冒烟：进程存活、WebView 正常初始化（生成 WebKitCache）、数据库五张表建齐、无错误输出。`generate-updater-manifest.mjs` 用线上 v0.2.6 真实 MSI+签名与本地 Linux 产物做了端到端实测：输出正确，keyid 比对通过——同时交叉证实本机私钥与线上签名出自同一对密钥。
 - 2026-10-08：重建产物含 Linux 登录窗口修复（`GIO_USE_PROXY_RESOLVER=dummy` 直连 + 10 秒兜底显示，见 [登录窗口代理挂起排查](../queries/linux-webview-proxy-hang.md)）与密钥文件并发读竞争修复，`--require-signatures` 核验与 AppImage 20 秒冒烟（零输出）通过。签名密钥无口令：非交互环境下必须显式传 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""`，否则 CLI 尝试交互提示密码，报 `incorrect updater private key password: No such device or address` 且产物无 `.sig`。线上 `v0.2.6` Release 只含 Windows MSI——Linux 包正式发布需提升版本号并打新标签（同版本号更新不会推送给已装用户）。
+- 2026-12-22：v0.3.0 首发 Release run 50973671201 倒在 publish 的「Generate updater manifest」（排查记录见 [upload-artifact 嵌套产物排查](../queries/ci-artifact-nesting.md)）：双平台构建全绿，但 Linux 产物在 artifact 里嵌套为 `appimage/`、`deb/` 子目录，清单脚本只扫顶层报「期望 1 个 AppImage，实际 0 个」。根因是 upload-artifact v4 按全部上传路径的**公共前缀**保留相对目录：Windows 两条 glob 同在 `msi/` 下，公共前缀即该目录，产物自然平铺；Linux 三条 glob 跨 `deb/` 与 `appimage/`，公共前缀退到 `bundle/`，子目录就被带进 artifact。修复：上传前 `cp` 到 `target/release/bundle-flat/`，按单一 glob 上传。本地验证用失败 run 的真实产物复现了嵌套失败，摊平后 `generate-updater-manifest.mjs` 生成清单通过（含 keyid 比对）。教训：两平台产物布局不对称时，不能拿 Windows 的平铺推断 Linux 也平铺。重建发布需把修复提交进标签所在提交：补 fix 提交后删重建 `v0.3.0` 注记标签并强推标签（CLAUDE.md 既定流程；失败的 Release 运行不留半成品，强推标签安全），强推属禁列操作需用户放行。
