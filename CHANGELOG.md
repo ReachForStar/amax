@@ -4,6 +4,13 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，小节标题必须为 `## [版本号]` 形式。
 
+## [Unreleased]
+
+### 变更
+
+- 仓库维护：解除对 `.claude/worktrees/`、`.codegraph/`、`.superpowers/` 等本机工具生成物的版本跟踪（消除 CI checkout 的 gitlink 警告），`.gitignore` 补 `.env` 与 `task_todo/`。
+- HarmonyOS 端删除 `common/Notify.ets`（被告警引擎取代后已无引用）。
+
 ## [0.3.0] - 2026-12-22
 
 ### 新增

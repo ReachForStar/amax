@@ -45,10 +45,11 @@ Linux 首次构建前先装系统依赖（Debian 系）：`sudo apt install -y l
 
 ### 前后端边界
 
-`dist/index.html`、`dist/style.css`、`dist/app.js` 构成完整前端。`src-tauri/tauri.conf.json` 的 `frontendDist` 指向 `../dist`，静态文件无需打包即可被 Tauri 加载。前端通过 `window.__TAURI__` 调用十五个 IPC command：
+`dist/index.html`、`dist/style.css`、`dist/app.js` 构成完整前端。`src-tauri/tauri.conf.json` 的 `frontendDist` 指向 `../dist`，静态文件无需打包即可被 Tauri 加载。前端通过 `window.__TAURI__` 调用十六个 IPC command：
 
 - `get_config`：返回 `{ has_cookie, has_api_key, cookie_expires_at }`。
 - `save_config`：保存 Cookie、可选 API Key 与官网下发的 `expires_at`（`Option<String>`，`null` 表示清掉旧值）。
+- `clear_cookie`：同事务删除本机 Cookie 与 `cookie_expires_at`（API Key 保留），并清掉 user ID 缓存；`save_config` 留空是「不修改」，旧凭据只能靠它显式删除。
 - `fetch_dashboard`：刷新数据、保存快照并更新托盘。
 - `get_local_stats`：按起止日期查询每日快照（日末条），返回余额、本地估算值与每日新增请求数（累计差分）。
 - `fetch_usage_stats`：按起止日期调用官网聚合，返回补零后的每日消耗、模型分布与区间汇总。
@@ -100,7 +101,7 @@ Linux 首次构建前先装系统依赖（Debian 系）：`sudo apt install -y l
 
 `src-tauri/src/crypto.rs` 按平台提供凭据加解密，接口统一为 `encrypt(key_dir, plaintext) -> hex` / `decrypt(key_dir, hex)`：Windows 用 DPAPI 将 Cookie/API Key 绑定当前用户和机器（前缀 `dpapi:v1:`，`key_dir` 参数被忽略）；Unix 用 AES-256-GCM（ring），密钥来自应用数据目录里的 `secret.key`（32 字节、0600、首个写入者用 `create_new` 竞争落盘，解密路径缺密钥文件时也会补建、避免后续写入无钥可用；读取与创建在进程级互斥锁内串行执行，防止并发线程读到另一线程刚 `create`、尚未写完的空密钥文件），随机 12 字节 nonce，密文为 `nonce||ciphertext+tag` 的 hex（前缀 `aes:v1:`）。`db.rs` 的 `ENCRYPTED_PREFIXES` 双前缀识别是跨平台旧数据的唯一兼容入口：Windows 读 `dpapi:v1:`、Linux 写 `aes:v1:`，读到对方平台的密文解密失败按「无法解密」处理（绝不回退明文）。`Db::get_cookie` / `get_api_key` / `get_secret` 仍兼容旧明文记录；调整持久化格式时必须保留迁移路径。两平台均不提供不安全的明文降级。
 
-`src-tauri/src/login.rs` 实现官网 WebView 登录获取 Cookie（对齐手机端 LoginPage）：`open_login_window`（async command，与 Tauri 内置 `create_webview_window` 同形态）创建 `login` 标签的官网登录窗，已存在则仅聚焦（幂等），初始隐藏、页面加载完成后显示；另有 10 秒兜底（`DISPLAY_FALLBACK`），超时窗口仍隐藏则强制显示——**Linux 上 WebKitGTK 经系统代理（GNOME manual）连接官网会挂起、`on_page_load` 连 `Started` 都不触发**，`lib.rs::run()` 因此在 Linux 下于进程最前处把 `GIO_USE_PROXY_RESOLVER` 默认设为 `dummy`（全进程直连，与 `api.rs` 官网客户端的 `no_proxy()` 一致；用户显式设置不覆盖）。登录判定为单通道：spawned 轮询任务每 800ms 调 `cookies_for_url`（可读 HTTP-only Cookie），session 出现即成功，口径同手机端 `parseSessionCookie`。**该判定会在首个 tick（立即执行）命中已有 Cookie 并 `close()` 窗口**——已登录状态下窗口"秒开秒关"是成功路径，排查"窗口消失"先查 WebKitGTK Cookie 存储与 DB `config.cookie_expires_at`，观察显示链路用隔离 `XDG_DATA_HOME`（详见 [登录窗口代理挂起排查](docs/wiki/queries/linux-webview-proxy-hang.md)）。手机端另有「URL 跳转 /dashboard」快路径，桌面端**不实现**——Tauri 文档明确 `cookies_for_url` 在 Windows 上于同步 command 或事件处理器中调用会死锁（wry#583），只能在 async command/独立线程读取。到期时间由 `session_expires_at` 提取（wry 把 `IsSession==true` 或 `Expires==-1.0` 映射为 `Expiration::Session`；`Expires==0.0` 会解出 1970 年），**仅晚于当前时刻的时间戳才算真实到期**，随 `login://success` 一起 emit `{ cookie, expires_at }`。共享 `settled` 原子标志防重入并终止轮询；用户关窗广播 `login://cancelled`，约 10 分钟未完成广播 `login://timeout`。登录窗不在 `capabilities/default.json` 的 `windows: ["main"]` 内，官网页面因此不具备任何 IPC 权限。
+`src-tauri/src/login.rs` 实现官网 WebView 登录获取 Cookie（对齐手机端 LoginPage）：`open_login_window`（async command，与 Tauri 内置 `create_webview_window` 同形态）创建 `login` 标签的官网登录窗，每次调用先关闭已存在的登录窗、清掉 WebView 站点存储里的官网 Cookie 再重建（「总是重新登录」，0.3.0 起取代旧「已存在则仅聚焦」）；初始隐藏、页面加载完成后显示；另有 10 秒兜底（`DISPLAY_FALLBACK`），超时窗口仍隐藏则强制显示——**Linux 上 WebKitGTK 经系统代理（GNOME manual）连接官网会挂起、`on_page_load` 连 `Started` 都不触发**，`lib.rs::run()` 因此在 Linux 下于进程最前处把 `GIO_USE_PROXY_RESOLVER` 默认设为 `dummy`（全进程直连，与 `api.rs` 官网客户端的 `no_proxy()` 一致；用户显式设置不覆盖）。登录判定为单通道：spawned 轮询任务每 800ms 调 `cookies_for_url`（可读 HTTP-only Cookie），session 出现即成功，口径同手机端 `parseSessionCookie`。清站点 Cookie 在开窗之前完成，首个 tick 的轮询不会命中旧会话而误判「已登录」（v0.3.0 前「秒开秒关」正是旧会话在首个 tick 命中并 `close()` 所致）。排查"窗口消失"先查 WebKitGTK Cookie 存储与 DB `config.cookie_expires_at`，观察显示链路用隔离 `XDG_DATA_HOME`（详见 [登录窗口代理挂起排查](docs/wiki/queries/linux-webview-proxy-hang.md)）。手机端另有「URL 跳转 /dashboard」快路径，桌面端**不实现**——Tauri 文档明确 `cookies_for_url` 在 Windows 上于同步 command 或事件处理器中调用会死锁（wry#583），只能在 async command/独立线程读取。到期时间由 `session_expires_at` 提取（wry 把 `IsSession==true` 或 `Expires==-1.0` 映射为 `Expiration::Session`；`Expires==0.0` 会解出 1970 年），**仅晚于当前时刻的时间戳才算真实到期**，随 `login://success` 一起 emit `{ cookie, expires_at }`。共享 `settled` 原子标志防重入并终止轮询；用户关窗广播 `login://cancelled`，约 10 分钟未完成广播 `login://timeout`。登录窗不在 `capabilities/default.json` 的 `windows: ["main"]` 内，官网页面因此不具备任何 IPC 权限。
 
 ### 自动更新（桌面端）
 
@@ -129,7 +130,7 @@ Linux 首次构建前先装系统依赖（Debian 系）：`sudo apt install -y l
 
 真实认证数据只存放在用户应用数据目录的 SQLite 中。运行数据请求依赖有效 Session Cookie；API Key 当前仅作为兼容配置保留，不参与官网账户级聚合。没有凭据时仍可验证配置页、窗口和托盘生命周期。
 
-配置页获取 Cookie 有两条路径，与手机端一致：主路径点击“使用官网登录获取”经 `open_login_window` 在应用内登录官网，`login.rs` 提取整串 Cookie 后广播 `login://success`，前端复用 `save_config` + `fetch_dashboard` 验证链路；兜底路径仍支持从浏览器 F12 手动粘贴 session 值（该路径无到期信息，`expiresAt` 传 `null`）。两端凭据均绑定本机加密保存，不做跨设备同步。配置页另有有效期一行：官网下发时显示“凭据有效期至 …（官网下发，仅供展示）”，未下发时显示“官网未下发过期时间，失效由服务端判定”——两态都只是展示，不参与任何拦截。
+配置页获取 Cookie 有两条路径，与手机端一致：主路径点击“使用官网登录获取”经 `open_login_window` 在应用内登录官网（**无条件重新登录**：前端先调 `clear_cookie` 清本机旧凭据，后端重建窗口并清 WebView 站点 Cookie），`login.rs` 提取整串 Cookie 后广播 `login://success`，前端复用 `save_config` + `fetch_dashboard` 验证链路；兜底路径仍支持从浏览器 F12 手动粘贴 session 值（该路径无到期信息，`expiresAt` 传 `null`）。配置页另有「清除」按钮走 `clear_cookie`（确认后生效）。两端凭据均绑定本机加密保存，不做跨设备同步。配置页另有有效期一行：官网下发时显示“凭据有效期至 …（官网下发，仅供展示）”，未下发时显示“官网未下发过期时间，失效由服务端判定”——两态都只是展示，不参与任何拦截。
 
 ### 两端有意差异（勿“对齐”掉）
 

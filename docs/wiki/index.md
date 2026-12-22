@@ -24,6 +24,7 @@ updated: 2026-12-22
 ## 规格 specs
 
 - [官网用量接口迁移到 /v1/console/ 的适配规格](specs/console-api-migration.md) — 问题陈述、验收标准（含失败边界）、设计决策与验证方式。
+- [README 与 CLAUDE.md 文档维护（2026-12）](specs/docs-maintenance-2026-12.md) — 文档与代码一致性维护的验收标准（命令清单、登录流程描述等）。
 
 ## 查询沉淀 queries
 

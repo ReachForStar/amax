@@ -62,3 +62,5 @@
 ## [2026-12-22] fix | 手机端 Api.ets 迁移到 /v1/console/：Sec-Fetch-* 头与 CSRF 握手，请求体去掉 user_id
 
 ## [2026-12-22] fix | 清理误提交工具目录：解除 .claude/worktrees 等 12 gitlink（966486d），CI Post Checkout 警告消失；.gitignore 补 .env/task_todo，保留 dist/ 跟踪
+
+## [2026-12-22] docs | 文档维护：README/CLAUDE.md 同步 clear_cookie 与无条件重新登录（16 command）、登录窗描述改为重建+清站点 Cookie；CHANGELOG 补 Unreleased；登记 specs/docs-maintenance-2026-12
