@@ -199,15 +199,23 @@ jobs:
         shell: bash
         run: find target/release/bundle -type f | sort
 
+      # 上传前摊平：upload-artifact 按各路径的公共前缀保留相对目录，跨 deb/ 与 appimage/
+      # 两目录上传会带出子目录，而发布作业按平铺资产名找文件（Release 资产本身也是平铺名）。
+      # v0.3.0 首发就是这里不一致：构建全绿，清单生成报「期望 1 个 AppImage，实际 0 个」。
+      - name: Flatten Linux bundle for artifact upload
+        shell: bash
+        run: |
+          mkdir -p target/release/bundle-flat
+          cp target/release/bundle/deb/*.deb target/release/bundle-flat/
+          cp target/release/bundle/appimage/*.AppImage target/release/bundle-flat/
+          cp target/release/bundle/appimage/*.AppImage.sig target/release/bundle-flat/
+
       - name: Upload Linux bundle artifact
         uses: actions/upload-artifact@v4
         with:
           # deb 不参与更新通道（其 .sig 不上传）；AppImage 既是独立下载也是更新包，.sig 需要上传
           name: amax-linux-${{ github.run_id }}
-          path: |
-            target/release/bundle/deb/*.deb
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/appimage/*.AppImage.sig
+          path: target/release/bundle-flat/*
           if-no-files-found: error
 
   # 两个平台构建完成后合并产物、生成清单并发布；核验步骤都对着线上资产反查。
