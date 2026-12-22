@@ -3,7 +3,7 @@ title: CI checkout 后处理警告：误提交的 worktree gitlink
 type: query
 tags: [CI, git, worktree, 仓库卫生]
 created: 2026-10-08
-updated: 2026-10-08
+updated: 2026-12-22
 status: draft
 ---
 
@@ -27,6 +27,8 @@ fatal: No url found for submodule path '.claude/worktrees/agent-a09009c6c9572add
 ## 解法（待用户决定）
 
 本地工作区中这些目录已不存在（`git status` 显示 12 条删除）。清理方式：提交这些删除（`git rm --cached -r .claude/worktrees/`），gitlink 从树中消失、警告消失，`.gitignore` 的 `.claude/` 规则此后生效。属仓库卫生清理，与功能无关。
+
+2026-12-22 复核：推送 `a3bea51`（Test run 50949625304）后警告依旧，与当日代码改动无关（该提交未触碰 `.claude/`）。清理仍未执行。
 
 ## 涉及模块
 

@@ -54,3 +54,5 @@
 ## [2026-12-22] fix | 官网用量接口迁移到 /v1/console/：旧路径 410，新路径需 Origin + CSRF 且请求体去掉 user_id；桌面端与手机端同步改造，128 条测试通过
 
 ## [2026-12-22] docs | 同步旧接口路径：CLAUDE.md/README 改指 /v1/console/，desktop-direct-network 页补迁移交叉引用
+
+## [2026-12-22] query | 核对推送后 CI：Test 双平台通过（run 50949625304），gitlink 警告仍在（.claude/worktrees 未清理）
