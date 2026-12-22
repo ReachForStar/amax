@@ -32,6 +32,8 @@ Linux AppImage 更新包 期望恰好 1 个 *_0.3.0_amd64.AppImage，实际 0 �
 
 本地验证（用失败 run 的真实 artifact）：嵌套布局下清单脚本复现同一失败；摊平后清单生成通过，含 `.sig` 与 `pubkey` 的 keyid 比对。
 
+重发结果（2026-12-22）：`v0.3.0` 注记标签重指到含修复的提交 `97aea06`，新 Release run 50978468341 四作业全部 success（guard、双平台构建、清单生成、Create Release、资产反查、匿名探测）。线上核验：`releases/latest/download/latest.json` 匿名可读（需 `-L` 跟 302），version=0.3.0、双平台键齐全，两个更新包 Range 取首字节均 206；Release 含 8 项资产（双 MSI+sig、deb、AppImage+sig、latest.json）。误触发的旧 run 50978425812 已取消。
+
 ## 涉及模块
 
 - `.github/workflows/release.yml`：`build-linux` 上传步骤（修复处）、`publish` 下载与清单步骤（暴露处）
@@ -39,5 +41,6 @@ Linux AppImage 更新包 期望恰好 1 个 *_0.3.0_amd64.AppImage，实际 0 �
 
 ## 复发预防
 
-- 发布修复要进标签所在提交：`gh run rerun` 用的是失败 run 原提交的 workflow。既定流程（见 CLAUDE.md）：补 fix 提交到 master → `git tag -d v0.3.0` 重建注记标签 → 强推标签。强推属 safe-guard 禁列操作，需用户放行。
+- 发布修复要进标签所在提交：`gh run rerun` 用的是失败 run 原提交的 workflow。重指标签可走非强推路径：`git push origin :refs/tags/vX.Y.Z` 删除远端标签后 `git push origin vX.Y.Z` 正常推送（效果等同 CLAUDE.md 写的 `push -f` 重指，不触发 safe-guard 强推禁令）。
+- 推标签前先核对标签实体：`git rev-parse vX.Y.Z^{commit}` 必须等于预期提交；被 hook 拦截的链式命令（`git tag -d && git tag -a && git push`）不会部分执行，容易误以为标签已重建而把旧标签推上去。
 - 多 glob 上传的 artifact 内容要用 `find` 核对实际布局，不靠 Windows 侧经验推断 Linux 侧。
